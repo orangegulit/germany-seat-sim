@@ -1,0 +1,474 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>독일 의석 시뮬레이터</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="claude:search" content="2025년 독일 총선 득표율로 630석 의석 배분을 계산해 보는 교육용 도구입니다. 정당 득표율 5% 문턱과 지역구 3곳 당선 예외를 슬라이더로 바꿔 보고, 1,000명 여론조사를 2만 번 가상으로 반복해 여론조사 오차가 의석 수에 미치는 영향을 확인합니다. 확률과 통계, 신뢰구간, 봉쇄조항, 연동형 비례대표제 수업용 시뮬레이션과 비슷합니다.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700&family=Space+Grotesk:wght@500;700&display=swap">
+<style>
+/* 레이아웃: 단일 컬럼, 구간별로 위에서 아래로 읽는 3단계 실험 페이지.
+   색: 중립 슬레이트 막대 + 한 가지 강조색(인디고)은 실험 대상 정당(BSW)에만 쓴다. */
+:root {
+  --bg: #f4f5f7;
+  --surface: #ffffff;
+  --fg: #161a20;
+  --muted: #59626f;
+  --line: #d9dde4;
+  --bar: #7d889a;
+  --bar-soft: #e6e9ee;
+  --accent: #3347c9;
+  --accent-soft: #e4e8fb;
+  --on-accent: #ffffff;
+  --font-body: "Noto Sans KR", "Apple SD Gothic Neo", "Malgun Gothic", system-ui, sans-serif;
+  --font-num: "Space Grotesk", "Noto Sans KR", system-ui, sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #12151a;
+    --surface: #1a1e25;
+    --fg: #e8ebf0;
+    --muted: #9aa4b2;
+    --line: #2c323c;
+    --bar: #8791a3;
+    --bar-soft: #262b34;
+    --accent: #8f9eff;
+    --accent-soft: #252b4d;
+    --on-accent: #10131a;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #12151a;
+  --surface: #1a1e25;
+  --fg: #e8ebf0;
+  --muted: #9aa4b2;
+  --line: #2c323c;
+  --bar: #8791a3;
+  --bar-soft: #262b34;
+  --accent: #8f9eff;
+  --accent-soft: #252b4d;
+  --on-accent: #10131a;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body {
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--font-body);
+  font-size: 15px;
+  line-height: 1.6;
+}
+.wrap {
+  max-width: 720px;
+  margin: 0 auto;
+  padding-block: 28px 56px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+}
+h1 { font-size: 26px; line-height: 1.25; margin: 0 0 6px; font-weight: 700; text-wrap: balance; letter-spacing: -0.01em; }
+h2 { font-size: 18px; margin: 0 0 6px; font-weight: 700; }
+p { margin: 0 0 10px; }
+.lede { color: var(--muted); margin-bottom: 18px; }
+section { border-top: 1px solid var(--line); padding-top: 22px; margin-top: 30px; }
+.muted { color: var(--muted); }
+.small { font-size: 13px; }
+.num { font-family: var(--font-num); font-variant-numeric: tabular-nums; }
+
+.rules { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.rules li { display: grid; grid-template-columns: 5.2rem 1fr; gap: 10px; align-items: baseline; }
+.rules b { font-size: 13px; color: var(--accent); font-weight: 700; }
+
+.tablebox { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; }
+table { border-collapse: collapse; width: 100%; font-size: 14px; }
+th, td { padding: 8px 12px; text-align: right; white-space: nowrap; }
+th:first-child, td:first-child { text-align: left; }
+thead th { color: var(--muted); font-weight: 500; font-size: 12.5px; border-bottom: 1px solid var(--line); }
+tbody tr + tr td { border-top: 1px solid var(--line); }
+td.num { font-size: 14.5px; }
+tr.focus td:first-child { color: var(--accent); font-weight: 700; }
+
+.panel { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 16px; margin-top: 12px; }
+.ctrl { display: grid; gap: 6px; margin-bottom: 14px; }
+.ctrl-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.ctrl-head label, .ctrl-head .lab { font-weight: 500; }
+.val { font-family: var(--font-num); font-weight: 700; font-size: 18px; font-variant-numeric: tabular-nums; }
+input[type="range"] { width: 100%; accent-color: var(--accent); height: 32px; margin: 0; }
+.ticks { display: flex; justify-content: space-between; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+
+.seg { display: flex; flex-wrap: wrap; gap: 6px; }
+button { font: inherit; color: inherit; cursor: pointer; }
+.seg button, .step button {
+  min-height: 44px; padding: 0 14px; border-radius: 8px;
+  border: 1px solid var(--line); background: var(--surface);
+}
+.seg button[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); border-color: var(--accent); font-weight: 700; }
+.step { display: flex; align-items: center; gap: 10px; }
+.step button { width: 44px; padding: 0; font-size: 20px; line-height: 1; }
+.step .val { min-width: 3.5rem; text-align: center; }
+.run {
+  min-height: 48px; width: 100%; border: 0; border-radius: 8px; font-weight: 700; font-size: 16px;
+  background: var(--accent); color: var(--on-accent);
+}
+.run:disabled { opacity: 0.55; cursor: progress; }
+button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.bigout { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin-bottom: 4px; }
+.big { font-family: var(--font-num); font-size: 44px; font-weight: 700; line-height: 1; color: var(--accent); font-variant-numeric: tabular-nums; }
+.chip { display: inline-block; font-size: 13px; padding: 3px 10px; border-radius: 999px; background: var(--accent-soft); color: var(--fg); }
+
+.seatrow { display: grid; grid-template-columns: 4.6rem 1fr 3.2rem; gap: 8px; align-items: center; margin: 5px 0; font-size: 14px; }
+.seatrow .t { height: 12px; }
+.seatrow .b { height: 12px; background: var(--bar); border-radius: 0 4px 4px 0; min-width: 0; }
+.seatrow.focus .b { background: var(--accent); }
+.seatrow.focus .nm { color: var(--accent); font-weight: 700; }
+.seatrow .v { text-align: right; font-family: var(--font-num); font-variant-numeric: tabular-nums; }
+
+svg.chart { width: 100%; height: auto; display: block; }
+svg .grid { stroke: var(--line); stroke-width: 1; }
+svg .axis { stroke: var(--bar); stroke-width: 1; }
+svg .lbl { fill: var(--muted); font-size: 10.5px; font-family: var(--font-body); }
+svg .lbl.acc { fill: var(--accent); font-weight: 700; }
+svg .lineA { fill: none; stroke: var(--accent); stroke-width: 2.5; stroke-linejoin: round; }
+svg .lineB { fill: none; stroke: var(--bar); stroke-width: 2; stroke-dasharray: 5 4; }
+svg .cut { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 2 3; }
+svg .dot { fill: var(--accent); stroke: var(--surface); stroke-width: 2; }
+
+.rrow { margin: 11px 0 0; }
+.rhead { display: flex; justify-content: space-between; gap: 8px; font-size: 14px; align-items: baseline; }
+.rhead .nm { font-weight: 500; }
+.rhead .rn { font-family: var(--font-num); font-variant-numeric: tabular-nums; color: var(--muted); font-size: 13.5px; text-align: right; }
+.rtrack { position: relative; height: 10px; background: var(--bar-soft); border-radius: 5px; margin-top: 4px; }
+.rrange { position: absolute; top: 0; bottom: 0; background: var(--bar); border-radius: 5px; min-width: 3px; }
+.rmean { position: absolute; top: -3px; bottom: -3px; width: 2px; background: var(--fg); border-radius: 1px; }
+.rrow.focus .rrange { background: var(--accent); }
+.rrow.focus .nm { color: var(--accent); font-weight: 700; }
+.raxis { position: relative; height: 18px; margin-top: 6px; color: var(--muted); font-size: 12px; font-family: var(--font-num); }
+.raxis span { position: absolute; transform: translateX(-50%); }
+.raxis span:first-child { transform: none; }
+.raxis span:last-child { transform: translateX(-100%); }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 16px; color: var(--muted); font-size: 12.5px; margin-top: 8px; }
+.legend i { display: inline-block; vertical-align: middle; margin-right: 6px; }
+.lg-range { width: 22px; height: 8px; border-radius: 4px; background: var(--bar); }
+.lg-mean { width: 2px; height: 12px; background: var(--fg); }
+.progress { height: 6px; background: var(--bar-soft); border-radius: 3px; overflow: hidden; margin-top: 10px; }
+.progress > div { height: 100%; width: 0; background: var(--accent); }
+.takeaway { margin-top: 14px; padding: 12px 14px; border-radius: 8px; background: var(--accent-soft); font-size: 14.5px; }
+.note { margin-top: 28px; padding-top: 16px; border-top: 1px solid var(--line); }
+.note ul { margin: 6px 0 0; padding-left: 18px; }
+.note li { margin-bottom: 4px; }
+body { margin: 0; }
+</style>
+
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>독일 의석 시뮬레이터</h1>
+    <p class="lede">여론조사의 작은 오차가 정당의 의석을 얼마나 바꿀까요? 2025년 독일 총선 득표율로 630석을 직접 나눠 보며 확인합니다.</p>
+    <ul class="rules">
+      <li><b>1인 2표제</b><span>유권자는 지역구 후보와 정당에 각각 한 표씩 투표합니다. 의석은 정당 득표율에 비례해 나눕니다.</span></li>
+      <li><b>5% 규칙</b><span>정당 득표율이 5% 이상이어야 의석 배분에 참여합니다.</span></li>
+      <li><b>예외</b><span>득표율이 5% 미만이어도 지역구 3곳 이상에서 당선되면 참여합니다. 소수민족 정당도 5% 규칙에서 제외되지만, 이 도구에는 넣지 않았습니다.</span></li>
+    </ul>
+  </header>
+
+  <section id="s1">
+    <h2>1. 모형 확인</h2>
+    <p class="muted">실제 득표율을 넣어 계산한 의석을 실제 의석과 비교합니다. 이 계산기를 2단계와 3단계에서도 똑같이 사용합니다.</p>
+    <div class="tablebox">
+      <table>
+        <thead><tr><th>정당</th><th>득표율</th><th>계산 의석</th><th>실제 의석</th><th>차이</th></tr></thead>
+        <tbody id="t1"></tbody>
+      </table>
+    </div>
+    <p class="small muted" style="margin-top:8px">CDU/CSU의 1석 차이는 이 모형에 넣지 않은 소수민족 정당 예외 때문입니다.</p>
+  </section>
+
+  <section id="s2">
+    <h2>2. 5% 문턱 체험</h2>
+    <p class="muted">BSW의 득표율을 조금씩 바꿔 보세요. 득표율은 연속으로 변하지만 의석은 문턱에서 한 번에 뜁니다.</p>
+    <div class="panel">
+      <div class="ctrl">
+        <div class="ctrl-head"><label for="bswRange">BSW 득표율</label><span class="val" id="bswVal">4.98%</span></div>
+        <input type="range" id="bswRange" min="4" max="6" step="0.01" value="4.98">
+        <div class="ticks"><span>4.0%</span><span>5.0%</span><span>6.0%</span></div>
+      </div>
+      <div class="ctrl">
+        <div class="ctrl-head"><span class="lab">BSW 지역구 당선 수</span></div>
+        <div class="step">
+          <button type="button" id="dMinus" aria-label="지역구 당선 수 줄이기">−</button>
+          <span class="val" id="dVal">0곳</span>
+          <button type="button" id="dPlus" aria-label="지역구 당선 수 늘리기">+</button>
+        </div>
+      </div>
+      <div class="bigout"><span class="big" id="bswSeats">0</span><span style="font-weight:700">석</span><span class="chip" id="bswStatus"></span></div>
+      <div id="seatBars" style="margin-top:12px"></div>
+    </div>
+    <div class="panel">
+      <div class="lab" style="font-weight:500;margin-bottom:6px">BSW 득표율별 BSW 의석</div>
+      <svg class="chart" id="curve" viewBox="0 0 360 214" role="img" aria-label="BSW 득표율에 따른 BSW 의석 변화. 지역구 당선이 3곳 미만이면 5%에서 0석이 약 35석으로 뜁니다."></svg>
+    </div>
+  </section>
+
+  <section id="s3">
+    <h2>3. 여론조사 오차 실험</h2>
+    <p class="muted">실제 지지율이 1단계의 득표율과 같다고 가정하고, 무작위로 <span id="nTxt">1,000</span>명에게 묻는 조사를 20,000번 반복합니다. 같은 지지율이어도 조사할 때마다 결과가 조금씩 달라지는데, 이것이 표본오차입니다.</p>
+    <div class="panel">
+      <div class="ctrl">
+        <div class="ctrl-head"><span class="lab">여론조사 표본 수</span></div>
+        <div class="seg" id="segN">
+          <button type="button" data-v="400" aria-pressed="false">400명</button>
+          <button type="button" data-v="1000" aria-pressed="true">1,000명</button>
+          <button type="button" data-v="4000" aria-pressed="false">4,000명</button>
+        </div>
+      </div>
+      <div class="ctrl">
+        <div class="ctrl-head"><span class="lab">BSW 지역구 당선</span></div>
+        <div class="seg" id="segD">
+          <button type="button" data-v="0" aria-pressed="true">0곳</button>
+          <button type="button" data-v="3" aria-pressed="false">3곳</button>
+        </div>
+      </div>
+      <button type="button" class="run" id="runBtn">20,000번 실행</button>
+      <div class="progress" aria-hidden="true"><div id="bar"></div></div>
+      <div class="small muted" id="progTxt" style="margin-top:6px">준비 중</div>
+    </div>
+
+    <div class="panel" id="resPanel">
+      <div class="lab" style="font-weight:500">정당별 의석의 95% 범위</div>
+      <div id="rows"></div>
+      <div class="raxis" id="raxis"></div>
+      <div class="legend"><span><i class="lg-range"></i>결과의 95%가 들어오는 구간</span><span><i class="lg-mean"></i>평균</span></div>
+      <div class="takeaway" id="take"></div>
+    </div>
+
+    <div class="panel">
+      <div class="lab" style="font-weight:500;margin-bottom:8px">실행 기록</div>
+      <div class="tablebox" style="border:0">
+        <table>
+          <thead><tr><th>표본 수</th><th>BSW 지역구</th><th>CDU/CSU 95% 범위</th><th>BSW 0석 비율</th></tr></thead>
+          <tbody id="log"></tbody>
+        </table>
+      </div>
+      <p class="small muted" style="margin:8px 0 0">표본 수를 바꿔 가며 실행하면 95% 범위의 폭이 어떻게 달라지는지 비교할 수 있습니다.</p>
+    </div>
+  </section>
+
+  <div class="note small muted">
+    <b style="color:var(--fg)">알아 둘 점</b>
+    <ul>
+      <li>득표율과 실제 의석은 독일 연방선거관리위원회(Bundeswahlleiterin)의 2025년 공식 결과와 직접 대조해 확인하세요.</li>
+      <li>이 모형은 630석을 정당 득표율에 비례해 나누는 단순 모형(생라그 방식)입니다. 정당별 실제 지역구 결과와 소수민족 정당 예외는 반영하지 않았습니다.</li>
+      <li>3단계는 단순 무작위 추출만 가정합니다. 낮은 응답률이나 응답자 편향은 표본오차로 설명되지 않습니다. 난수 시드는 2025로 고정해 같은 설정이면 같은 결과가 나옵니다.</li>
+    </ul>
+  </div>
+</div>
+
+<script>
+// CORE-START
+const PARTIES = ["CDU/CSU", "AfD", "SPD", "녹색당", "좌파당", "BSW", "FDP", "기타"];
+const SHARES = [28.52, 20.80, 16.41, 11.61, 8.77, 4.98, 4.33, 4.58];
+const ACTUAL = [208, 152, 120, 85, 64, 0, 0, 0];
+const TOTAL = 630, THR = 5.0, DIRECT_MIN = 3, BSW = 5, OTH = 7, NP = 8, TRIALS = 20000, SEED = 2025;
+
+// 의석 배분: 5% 이상이거나 지역구 3곳 이상 당선한 정당만 참여, 생라그(1,3,5,7...로 나눈 몫) 방식
+function allocate(shares, direct) {
+  const v = new Float64Array(NP), s = new Int32Array(NP);
+  for (let i = 0; i < NP; i++) v[i] = (shares[i] >= THR || direct[i] >= DIRECT_MIN) ? shares[i] : 0;
+  for (let k = 0; k < TOTAL; k++) {
+    let b = 0, bq = -1;
+    for (let i = 0; i < NP; i++) { const q = v[i] / (2 * s[i] + 1); if (q > bq) { bq = q; b = i; } }
+    s[b]++;
+  }
+  return s;
+}
+function sharesWithBsw(x) { const a = SHARES.slice(); a[BSW] = x; a[OTH] = SHARES[OTH] + SHARES[BSW] - x; return a; }
+function directArr(d) { const a = new Array(NP).fill(0); a[BSW] = d; return a; }
+function mulberry32(a) {
+  return function () {
+    a |= 0; a = a + 0x6D2B79F5 | 0;
+    let t = Math.imul(a ^ a >>> 15, 1 | a);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  };
+}
+// 여론조사 반복: 매번 n명을 무작위로 뽑아 정당별로 세고, 그 득표율로 의석을 계산
+function makeSim(n, trials, bswDirect, seed) {
+  const rand = mulberry32(seed);
+  const tot = SHARES.reduce((a, b) => a + b, 0);
+  const cum = new Float64Array(NP); let c = 0;
+  for (let i = 0; i < NP; i++) { c += SHARES[i] / tot; cum[i] = c; }
+  cum[NP - 1] = 1;
+  const res = PARTIES.map(() => new Int16Array(trials));
+  const direct = directArr(bswDirect), counts = new Int32Array(NP), shares = new Float64Array(NP);
+  let done = 0;
+  function step(k) {
+    const end = Math.min(trials, done + k);
+    for (; done < end; done++) {
+      counts.fill(0);
+      for (let j = 0; j < n; j++) { const r = rand(); let i = 0; while (r > cum[i]) i++; counts[i]++; }
+      for (let i = 0; i < NP; i++) shares[i] = counts[i] / n * 100;
+      const s = allocate(shares, direct);
+      for (let i = 0; i < NP; i++) res[i][done] = s[i];
+    }
+    return done >= trials;
+  }
+  return { step, res, get done() { return done; } };
+}
+function summarize(res, trials) {
+  const lo = Math.round(0.025 * (trials - 1)), hi = Math.round(0.975 * (trials - 1));
+  return res.map(a => {
+    const s = Int16Array.from(a).sort();
+    let sum = 0; for (let i = 0; i < trials; i++) sum += a[i];
+    let zero = 0; for (let i = 0; i < trials; i++) if (a[i] === 0) zero++;
+    return { lo: s[lo], hi: s[hi], mean: sum / trials, zero: zero / trials };
+  });
+}
+// CORE-END
+
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  function fmt(n) { return n.toLocaleString("en-US"); }
+
+  /* 1단계 */
+  var seats0 = allocate(SHARES, directArr(0));
+  var h = "";
+  for (var i = 0; i < NP; i++) {
+    var diff = seats0[i] - ACTUAL[i];
+    h += '<tr' + (i === BSW ? ' class="focus"' : '') + '><td>' + PARTIES[i] + '</td><td class="num">' + SHARES[i].toFixed(2) + '%</td><td class="num">' + seats0[i] + '</td><td class="num">' + ACTUAL[i] + '</td><td class="num">' + (diff > 0 ? '+' : '') + diff + '</td></tr>';
+  }
+  $("t1").innerHTML = h;
+
+  /* 2단계 */
+  var bswRange = $("bswRange"), dMinus = $("dMinus"), dPlus = $("dPlus");
+  var d = 0;
+  var SVGNS = "http://www.w3.org/2000/svg";
+  var X0 = 4, X1 = 6, YMAX = 45, L = 34, R = 346, T = 12, B = 176;
+  function px(x) { return L + (x - X0) / (X1 - X0) * (R - L); }
+  function py(y) { return B - y / YMAX * (B - T); }
+  var ptsA = [], ptsB = [];
+  for (var x = X0; x <= X1 + 1e-9; x += 0.02) {
+    var xr = Math.round(x * 100) / 100, sh = sharesWithBsw(xr);
+    ptsA.push([xr, allocate(sh, directArr(0))[BSW]]);
+    ptsB.push([xr, allocate(sh, directArr(3))[BSW]]);
+  }
+  function path(pts) { return pts.map(function (p, i) { return (i ? "L" : "M") + px(p[0]).toFixed(1) + " " + py(p[1]).toFixed(1); }).join(" "); }
+  function el(tag, attrs, text) {
+    var e = document.createElementNS(SVGNS, tag);
+    for (var k in attrs) e.setAttribute(k, attrs[k]);
+    if (text != null) e.textContent = text;
+    return e;
+  }
+  var svg = $("curve");
+  [0, 10, 20, 30, 40].forEach(function (y) {
+    svg.appendChild(el("line", { "class": "grid", x1: L, x2: R, y1: py(y), y2: py(y) }));
+    svg.appendChild(el("text", { "class": "lbl", x: L - 6, y: py(y) + 3.5, "text-anchor": "end" }, String(y)));
+  });
+  [4, 4.5, 5, 5.5, 6].forEach(function (x) {
+    svg.appendChild(el("text", { "class": "lbl", x: px(x), y: B + 15, "text-anchor": "middle" }, x.toFixed(1)));
+  });
+  svg.appendChild(el("line", { "class": "axis", x1: L, x2: R, y1: B, y2: B }));
+  svg.appendChild(el("line", { "class": "cut", x1: px(5), x2: px(5), y1: T, y2: B }));
+  svg.appendChild(el("text", { "class": "lbl", x: px(5) + 4, y: T + 8 }, "5% 문턱"));
+  svg.appendChild(el("text", { "class": "lbl", x: L, y: 8 }, "의석(석)"));
+  svg.appendChild(el("text", { "class": "lbl", x: (L + R) / 2, y: 209, "text-anchor": "middle" }, "BSW 득표율 (%)"));
+  svg.appendChild(el("path", { "class": "lineB", d: path(ptsB) }));
+  svg.appendChild(el("path", { "class": "lineA", d: path(ptsA) }));
+  svg.appendChild(el("text", { "class": "lbl", x: px(4.04), y: py(ptsB[0][1]) - 7 }, "지역구 3곳 이상 당선"));
+  svg.appendChild(el("text", { "class": "lbl acc", x: px(4.04), y: py(0) - 7 }, "지역구 0~2곳 당선"));
+  var dot = el("circle", { "class": "dot", r: 5, cx: 0, cy: 0 });
+  svg.appendChild(dot);
+
+  function render2() {
+    var x = parseFloat(bswRange.value);
+    $("bswVal").textContent = x.toFixed(2) + "%";
+    $("dVal").textContent = d + "곳";
+    var s = allocate(sharesWithBsw(x), directArr(d));
+    $("bswSeats").textContent = s[BSW];
+    var status;
+    if (x >= THR) status = "5% 이상이라 의석 배분에 참여";
+    else if (d >= DIRECT_MIN) status = "5% 미만이지만 지역구 3곳 이상 당선 예외로 참여";
+    else status = "5% 미만이고 지역구 3곳 미만이라 참여 못 함";
+    $("bswStatus").textContent = status;
+    var bars = "";
+    for (var i = 0; i < NP - 1; i++) {
+      bars += '<div class="seatrow' + (i === BSW ? ' focus' : '') + '"><span class="nm">' + PARTIES[i] + '</span><div class="t"><div class="b" style="width:' + (s[i] / 230 * 100).toFixed(1) + '%"></div></div><span class="v">' + s[i] + '</span></div>';
+    }
+    $("seatBars").innerHTML = bars;
+    var pts = d >= DIRECT_MIN ? ptsB : ptsA;
+    var xr = Math.round(x * 50) / 50, y = pts.filter(function (p) { return Math.abs(p[0] - xr) < 1e-6; })[0];
+    dot.setAttribute("cx", px(x).toFixed(1));
+    dot.setAttribute("cy", py(allocate(sharesWithBsw(x), directArr(d))[BSW]).toFixed(1));
+  }
+  bswRange.addEventListener("input", render2);
+  dMinus.addEventListener("click", function () { d = Math.max(0, d - 1); render2(); });
+  dPlus.addEventListener("click", function () { d = Math.min(5, d + 1); render2(); });
+  render2();
+
+  /* 3단계 */
+  var nSel = 1000, dSel = 0, running = false;
+  function seg(id, cb) {
+    var box = $(id);
+    box.addEventListener("click", function (e) {
+      var b = e.target.closest("button"); if (!b || running) return;
+      Array.prototype.forEach.call(box.children, function (c) { c.setAttribute("aria-pressed", c === b ? "true" : "false"); });
+      cb(parseInt(b.getAttribute("data-v"), 10));
+    });
+  }
+  seg("segN", function (v) { nSel = v; $("nTxt").textContent = fmt(v); });
+  seg("segD", function (v) { dSel = v; });
+
+  var AX = 250;
+  var ax = "";
+  [0, 50, 100, 150, 200, 250].forEach(function (t) { ax += '<span style="left:' + (t / AX * 100) + '%">' + t + '</span>'; });
+  $("raxis").innerHTML = ax;
+
+  function showResults(sum, n, dd) {
+    var rows = "";
+    for (var i = 0; i < NP - 1; i++) {
+      var s = sum[i], w = s.hi - s.lo;
+      rows += '<div class="rrow' + (i === BSW ? ' focus' : '') + '"><div class="rhead"><span class="nm">' + PARTIES[i] + '</span><span class="rn">' + s.lo + '~' + s.hi + '석 · 폭 ' + w + '석 · 평균 ' + s.mean.toFixed(1) + '</span></div>' +
+        '<div class="rtrack"><div class="rrange" style="left:' + (s.lo / AX * 100).toFixed(2) + '%;width:' + (Math.max(w, 0.8) / AX * 100).toFixed(2) + '%"></div><div class="rmean" style="left:' + (s.mean / AX * 100).toFixed(2) + '%"></div></div></div>';
+    }
+    $("rows").innerHTML = rows;
+    var c = sum[0], b = sum[BSW];
+    $("take").textContent = "표본 " + fmt(n) + "명으로 조사하면 CDU/CSU는 오차만으로 의석이 " + c.lo + "~" + c.hi + "석(폭 " + (c.hi - c.lo) + "석) 범위에서 달라집니다. BSW는 지역구 " + dd + "곳 당선일 때 조사의 " + (b.zero * 100).toFixed(1) + "%에서 0석이 나왔습니다.";
+  }
+  function addLog(sum, n, dd) {
+    var c = sum[0], b = sum[BSW];
+    var tr = '<tr><td class="num">' + fmt(n) + '명</td><td class="num">' + dd + '곳</td><td class="num">' + c.lo + '~' + c.hi + '석 (폭 ' + (c.hi - c.lo) + ')</td><td class="num">' + (b.zero * 100).toFixed(1) + '%</td></tr>';
+    var tb = $("log");
+    tb.innerHTML = tr + tb.innerHTML;
+    while (tb.children.length > 6) tb.removeChild(tb.lastChild);
+  }
+  function run() {
+    if (running) return;
+    running = true;
+    var n = nSel, dd = dSel;
+    var sim = makeSim(n, TRIALS, dd, SEED);
+    var btn = $("runBtn");
+    btn.disabled = true; btn.textContent = "계산 중…";
+    var chunk = n >= 4000 ? 300 : 800;
+    (function tick() {
+      var fin = sim.step(chunk);
+      var pct = Math.round(sim.done / TRIALS * 100);
+      $("bar").style.width = pct + "%";
+      $("progTxt").textContent = "여론조사 " + fmt(sim.done) + " / " + fmt(TRIALS) + "번 완료";
+      if (!fin) { setTimeout(tick, 0); return; }
+      var sum = summarize(sim.res, TRIALS);
+      showResults(sum, n, dd);
+      addLog(sum, n, dd);
+      $("progTxt").textContent = "완료: 표본 " + fmt(n) + "명, BSW 지역구 " + dd + "곳, " + fmt(TRIALS) + "번 반복";
+      btn.disabled = false; btn.textContent = fmt(TRIALS) + "번 실행";
+      running = false;
+    })();
+  }
+  $("runBtn").addEventListener("click", run);
+  run();
+})();
+</script>
+
+</body>
+</html>
